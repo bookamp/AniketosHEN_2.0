@@ -268,7 +268,7 @@ struct Settings {
   bool services_rpcsrv = false;
   bool mounts_external = false;
 
-  bool update_auto_check = false;
+  bool update_auto_check = true;
 
   int ui_lang = kUiLanguageSystem;
 
