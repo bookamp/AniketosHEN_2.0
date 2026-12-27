@@ -1,0 +1,108 @@
+name: release-from-run
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID of the successful build.yml run whose artifacts to publish'
+        required: true
+      release_tag:
+        description: 'Release tag (e.g. v2.1.3); leave empty for a private draft'
+        required: false
+        default: ''
+      full_release:
+        description: 'Publish as a full (latest) release. Untick for a pre-release.'
+        type: boolean
+        required: false
+        default: true
+      private_draft:
+        description: 'Private draft only (no tag, no update.json signature)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    if: ${{ !inputs.private_draft }}
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_PAT || github.token }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Validate tag
+        run: echo "$TAG" | grep -qE '^v?[0-9]+\.[0-9]+(\.[0-9]+)*$'
+
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci/sign_manifest.py
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: AniketosHEN-*
+          merge-multiple: true
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Sign and publish release
+        run: |
+          set -euo pipefail
+          ls -la dist
+          test -f dist/AniketosHEN.elf
+          test -f dist/AniketosHEN.elf.sha256
+
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            python3 scripts/ci/sign_manifest.py \
+              --elf dist/AniketosHEN.elf \
+              --tag "$TAG" \
+              --repo "${{ github.repository }}" \
+              --pubkey-hex "${{ vars.UPDATE_PUBKEY_HEX }}" \
+              --output dist/update.json
+          fi
+
+          ASSETS=(dist/AniketosHEN.elf dist/AniketosHEN.elf.sha256)
+          if [ -f dist/update.json ]; then
+            ASSETS+=(dist/update.json)
+          fi
+
+          NOTES="Promoted from build run ${{ inputs.run_id }}."
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber -R "${{ github.repository }}"
+          else
+            FLAGS=(--title "AniketosHEN ${TAG#v}" --notes "$NOTES")
+            if [ "${{ inputs.full_release }}" != "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" "${FLAGS[@]}" -R "${{ github.repository }}"
+          fi
+
+  private:
+    if: ${{ inputs.private_draft }}
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: AniketosHEN-*
+          merge-multiple: true
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Create private draft release
+        run: |
+          set -euo pipefail
+          ls -la dist
+          gh release create "draft-run-${RUN_ID}" \
+            dist/AniketosHEN.elf dist/AniketosHEN.elf.sha256 \
+            --draft --title "Draft from run ${RUN_ID}" \
+            --notes "Private draft from workflow run ${RUN_ID}." \
+            -R "${{ github.repository }}"
