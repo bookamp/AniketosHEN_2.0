@@ -183,6 +183,9 @@ jobs:
           fi
 
           NOTES="Automated 14.42 build tracking \`Andrew-dll/AniketosHEN_2.0\` (${TAG}) with \`eymenhuda/kstuff-ng-fastrace\` (${KSTUFF_TAG}) and 14.42-SDK \`ps5-payload-dev\` service ELFs."
+          if [ -f FORK_NOTES.md ]; then
+            NOTES="${NOTES}"$'\n\n'"$(cat FORK_NOTES.md)"
+          fi
 
           if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber -R "${{ github.repository }}"
